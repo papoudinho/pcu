@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Mini Mario</title>
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial, sans-serif;
+            background-color: #222;
+            color: white;
+        }
+
+        canvas {
+            border: 3px solid white;
+            background: linear-gradient(to bottom, #5c94fc, #a3c6ff);
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Mini Mario</h1>
+    <p>
+        점수: <span id="score">0</span> | 
+        생명: <span id="life">3</span> | 
+        남은 시간: <span id="timer">30</span>초
+    </p>
+    <p>조작: ← / → 이동, Space 점프 (모든 코인과 별을 모아야 깃발이 열립니다!)</p>
+    <canvas id="gameCanvas" width="700" height="400"></canvas>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scoreText = document.getElementById("score");
+    const lifeText = document.getElementById("life");
+    const timerText = document.getElementById("timer");
+
+    let score = 0;
+    let life = 3;
+    let timeLeft = 30;
+    let gameOver = false;
+    let gameClear = false;
+    const gravity = 0.6;
+
+    // 1. Décor (Nuages)
+    function drawBackground() {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+        // Nuage 1
+        ctx.beginPath();
+        ctx.arc(150, 80, 20, 0, Math.PI * 2);
+        ctx.arc(175, 80, 25, 0, Math.PI * 2);
+        ctx.arc(200, 80, 20, 0, Math.PI * 2);
+        ctx.fill();
+        // Nuage 2
+        ctx.beginPath();
+        ctx.arc(480, 60, 20, 0, Math.PI * 2);
+        ctx.arc(505, 60, 25, 0, Math.PI * 2);
+        ctx.arc(530, 60, 20, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Plateformes avec herbe
+    const platforms = [
+        {x: 0, y: 360, width: 700, height: 40},
+        {x: 140, y: 290, width: 120, height: 20},
+        {x: 320, y: 230, width: 120, height: 20},
+        {x: 500, y: 170, width: 120, height: 20}
+    ];
+
+    function drawPlatforms() {
+        for (let platform of platforms) {
+            // Terre marron
+            ctx.fillStyle = "#8B4513";
+            ctx.fillRect(platform.x, platform.y, platform.width, platform.height);
+            // Herbe verte sur le dessus
+            ctx.fillStyle = "#2ecc71";
+            ctx.fillRect(platform.x, platform.y, platform.width, 6);
+        }
+    }
+
+    // 2. Pics au sol (Obstacles fixes)
+    const spikes = [
+        {x: 280, y: 345, width: 30, height: 15},
+        {x: 460, y: 345, width: 30, height: 15}
+    ];
+
+    function drawSpikes() {
+        ctx.fillStyle = "#e74c3c";
+        for (let spike of spikes) {
+            // Dessine 3 petits triangles par groupe de pics
+            const spikeWidth = spike.width / 3;
+            for (let i = 0; i < 3; i++) {
+                ctx.beginPath();
+                ctx.moveTo(spike.x + i * spikeWidth, spike.y + spike.height);
+                ctx.lineTo(spike.x + i * spikeWidth + spikeWidth / 2, spike.y);
+                ctx.lineTo(spike.x + (i + 1) * spikeWidth, spike.y + spike.height);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+    }
+
+    // Pièces normales + Étoile bonus spéciale
+    const coins = [
+        {x: 180, y: 250, radius: 10, collected: false, isStar: false},
+        {x: 360, y: 190, radius: 10, collected: false, isStar: false},
+        {x: 540, y: 130, radius: 10, collected: false, isStar: false},
+        {x: 200, y: 150, radius: 13, collected: false, isStar: true} // Étoile bonus !
+    ];
+
+    function drawCoins() {
+        for (let coin of coins) {
+            if (coin.collected) continue;
+            if (coin.isStar) {
+                // Dessin de l'étoile bonus (Cyan/Brillante)
+                ctx.fillStyle = "#00ffff";
+                ctx.beginPath();
+                for (let i = 0; i < 5; i++) {
+                    ctx.lineTo(
+                        coin.x + coin.radius * Math.cos((18 + i * 72) * Math.PI / 180),
+                        coin.y - coin.radius * Math.sin((18 + i * 72) * Math.PI / 180)
+                    );
+                    ctx.lineTo(
+                        coin.x + (coin.radius / 2) * Math.cos((54 + i * 72) * Math.PI / 180),
+                        coin.y - (coin.radius / 2) * Math.sin((54 + i * 72) * Math.PI / 180)
+                    );
+                }
+                ctx.closePath();
+                ctx.fill();
+            } else {
+                // Pièce normale
+                ctx.beginPath();
+                ctx.arc(coin.x, coin.y, coin.radius, 0, Math.PI * 2);
+                ctx.fillStyle = "gold";
+                ctx.fill();
+                ctx.strokeStyle = "orange";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+    }
+
+    // 3. Drapeau verrouillé tant que tout n'est pas ramassé
+    const goal = {x: 640, y: 280, width: 40, height: 80};
+
+    function allCoinsCollected() {
+        return coins.every(coin => coin.collected);
+    }
+
+    function drawGoal() {
+        const unlocked = allCoinsCollected();
+        // Mât du drapeau
+        ctx.fillStyle = "silver";
+        ctx.fillRect(goal.x, goal.y, 6, goal.height);
+        
+        // Drapeau (Vert si ouvert, Gris si verrouillé)
+        ctx.fillStyle = unlocked ? "#2ecc71" : "#7f8c8d";
+        ctx.fillRect(goal.x + 6, goal.y + 5, 34, 25);
+
+        // Petit cadenas ou étoile sur le drapeau
+        ctx.fillStyle = "white";
+        ctx.font = "12px Arial";
+        ctx.fillText(unlocked ? "OPEN" : "LOCK", goal.x + 23, goal.y + 22);
+    }
+
+    // 4. Mario amélioré
+    const player = {
+        x: 50, y: 300, width: 32, height: 44,
+        dx: 0, dy: 0,
+        speed: 5, jumpPower: -12,
+        onGround: false,
+        facing: "right" // Direction du regard
+    };
+
+    function drawPlayer() {
+        // Visage (beige)
+        ctx.fillStyle = "#ffcc99";
+        ctx.fillRect(player.x + 4, player.y + 8, 24, 16);
+
+        // Casquette rouge
+        ctx.fillStyle = "#e74c3c";
+        ctx.fillRect(player.x + 2, player.y, 28, 8);
+        if (player.facing === "right") {
+            ctx.fillRect(player.x + 15, player.y + 4, 20, 4); // Visière droite
+        } else {
+            ctx.fillRect(player.x - 3, player.y + 4, 20, 4); // Visière gauche
+        }
+
+        // Yeux et moustache
+        ctx.fillStyle = "black";
+        if (player.facing === "right") {
+            ctx.fillRect(player.x + 20, player.y + 10, 4, 5); // Œil
+            ctx.fillRect(player.x + 18, player.y + 18, 12, 3); // Moustache
+        } else {
+            ctx.fillRect(player.x + 8, player.y + 10, 4, 5); // Œil
+            ctx.fillRect(player.x + 2, player.y + 18, 12, 3); // Moustache
+        }
+
+        // T-shirt rouge et salopette bleue
+        ctx.fillStyle = "#e74c3c";
+        ctx.fillRect(player.x + 4, player.y + 24, 24, 10);
+        ctx.fillStyle = "#2980b9";
+        ctx.fillRect(player.x + 6, player.y + 26, 20, 14);
+
+        // Chaussures marron
+        ctx.fillStyle = "#5c3317";
+        ctx.fillRect(player.x + 2, player.y + 40, 12, 4);
+        ctx.fillRect(player.x + 18, player.y + 40, 12, 4);
+    }
+
+    const keys = {};
+
+    document.addEventListener("keydown", function(event) {
+        keys[event.code] = true;
+        if (event.code === "Space" && player.onGround) {
+            player.dy = player.jumpPower;
+            player.onGround = false;
+        }
+    });
+
+    document.addEventListener("keyup", function(event) {
+        keys[event.code] = false;
+    });
+
+    function movePlayer() {
+        player.dx = 0;
+        if (keys["ArrowLeft"]) {
+            player.dx = -player.speed;
+            player.facing = "left";
+        }
+        if (keys["ArrowRight"]) {
+            player.dx = player.speed;
+            player.facing = "right";
+        }
+        player.x += player.dx;
+
+        player.dy += gravity;
+        player.y += player.dy;
+
+        player.onGround = false;
+        for (let platform of platforms) {
+            if (player.x < platform.x + platform.width &&
+                player.x + player.width > platform.x &&
+                player.y < platform.y + platform.height &&
+                player.y + player.height > platform.y
+            ) {
+                if (player.dy > 0) {
+                    player.y = platform.y - player.height;
+                    player.dy = 0;
+                    player.onGround = true;
+                }
+            }
+        }
+        if (player.x < 0) player.x = 0;
+        if (player.x + player.width > canvas.width) {
+            player.x = canvas.width - player.width;
+        }
+    }
+
+    function checkCoinCollision() {
+        for (let coin of coins) {
+            if (coin.collected) continue;
+            const playerCenterX = player.x + player.width / 2;
+            const playerCenterY = player.y + player.height / 2;
+
+            const dx = playerCenterX - coin.x;
+            const dy = playerCenterY - coin.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance < coin.radius + player.width / 2) {
+                coin.collected = true;
+                // L'étoile donne 5 points, les pièces normales 1 point
+                score += coin.isStar ? 5 : 1;
+                scoreText.textContent = score;
+            }
+        }
+    }
+
+    function checkSpikeCollision() {
+        for (let spike of spikes) {
+            if (player.x < spike.x + spike.width &&
+                player.x + player.width > spike.x &&
+                player.y < spike.y + spike.height &&
+                player.y + player.height > spike.y
+            ) {
+                life--;
+                lifeText.textContent = life;
+                resetPlayer();
+                if (life <= 0) {
+                    endGame("가시에 찔렸습니다! 게임 오버!");
+                }
+            }
+        }
+    }
+
+    function checkGoalCollision() {
+        if (player.x < goal.x + goal.width &&
+            player.x + player.width > goal.x &&
+            player.y < goal.y + goal.height &&
+            player.y + player.height > goal.y
+        ) {
+            if (allCoinsCollected()) {
+                clearGame();
+            }
+        }
+    }
+
+    function clearGame() {
+        gameClear = true;
+        drawMessage("게임 클리어!");
+    }
+
+    function endGame(customMsg = "게임 오버!") {
+        gameOver = true;
+        drawMessage(customMsg);
+    }
+
+    function drawMessage(message) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.75)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.font = "32px Arial";
+        ctx.fillStyle = "white";
+        ctx.textAlign = "center";
+
+        ctx.fillText(message, canvas.width / 2, canvas.height / 2 - 20);
+        ctx.fillText("최종 점수 : " + score, canvas.width / 2, canvas.height / 2 + 30);
+    }
+
+    const enemies = [
+        {x: 200, y: 330, width: 35, height: 30, dx: 2, minX: 150, maxX: 300, alive: true}, // <-- Élargi
+        {x: 350, y: 200, width: 35, height: 30, dx: 1.5, minX: 320, maxX: 440, alive: true},
+    ];
+
+    function drawEnemies() {
+        for (let enemy of enemies) {
+            if (!enemy.alive) continue;
+            ctx.fillStyle = "purple";
+            ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+            ctx.fillStyle = "white";
+            ctx.fillRect(enemy.x + 7, enemy.y + 8, 6, 6);
+            ctx.fillRect(enemy.x + 22, enemy.y + 8, 6, 6);
+        }
+    }
+
+    function moveEnemies() {
+        for (let enemy of enemies) {
+            if (!enemy.alive) continue;
+            enemy.x += enemy.dx;
+            if (enemy.x < enemy.minX || enemy.x + enemy.width > enemy.maxX) {
+                enemy.dx *= -1;
+            }
+        }
+    }  
+    
+    function checkEnemyCollision() {
+        for (let enemy of enemies) {
+            if (!enemy.alive) continue;
+            const isHit = player.x < enemy.x + enemy.width &&
+                player.x + player.width > enemy.x &&
+                player.y < enemy.y + enemy.height &&
+                player.y + player.height > enemy.y;
+
+            if (isHit) {
+                const playerBottom = player.y + player.height;
+                const enemyTop = enemy.y;
+
+                if (player.dy > 0 && playerBottom - enemyTop < 15) {
+                    enemy.alive = false;
+                    player.dy = -8;
+                    score += 2;
+                    scoreText.textContent = score;
+                } else {
+                    life--;
+                    lifeText.textContent = life;
+                    resetPlayer();
+                    if (life <= 0) {
+                        endGame();
+                    }
+                }
+            }    
+        }
+    }
+
+    function resetPlayer() {
+        player.x = 50;
+        player.y = 300;
+        player.dx = 0;
+        player.dy = 0;
+    }
+
+    // 5. Chronomètre (Timer)
+    const timerInterval = setInterval(function() {
+        if (gameOver || gameClear) {
+            clearInterval(timerInterval);
+            return;
+        }
+        timeLeft--;
+        timerText.textContent = timeLeft;
+
+        if (timeLeft <= 0) {
+            clearInterval(timerInterval);
+            endGame("시간 초과! 게임 오버!");
+        }
+    }, 1000);
+
+    function gameLoop() {
+        if (gameOver || gameClear) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        drawBackground();
+        movePlayer();
+        moveEnemies();
+
+        checkCoinCollision();
+        checkSpikeCollision();
+        checkGoalCollision();
+        checkEnemyCollision();
+
+        drawPlatforms();
+        drawSpikes();
+        drawCoins();
+        drawGoal();
+        drawPlayer();
+        drawEnemies();
+
+        requestAnimationFrame(gameLoop);
+    }
+    
+    gameLoop();
+</script>    
+
+</body>
+
+</html>
