@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>SSnake Survival</title>
+
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial, sans-serif;
+            background: #1e242b;
+            color: #f1f5f9;
+            margin-top: 24px;
+        }
+
+        h1 {
+            margin-bottom: 8px;
+        }
+
+        canvas {
+            border: 3px solid #475569;
+            border-radius: 10px;
+            background: #f8fafc;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>Snake Survival</h1>
+    <p>점수: <span id="score">0</span></p>
+    <p>조작: 방향키 ↑ ↓ ← → | 재시작: R</p>
+
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        const scoreText = document.getElementById("score");
+        let score = 0;
+
+        const gridSize = 20;
+        const tileCount = canvas.width / gridSize;
+
+        let snake = [{ x: 10, y: 10 }];
+        let food = { x: 5, y: 5 };
+        let traps = [];
+
+        const palette = [
+            { head: "#15803d", body: "#22c55e", eye: "#ffffff" },
+            { head: "#1d4ed8", body: "#3b82f6", eye: "#ffffff" },
+            { head: "#6d28d9", body: "#8b5cf6", eye: "#ffffff" },
+            { head: "#c2410c", body: "#f97316", eye: "#fffbeb" },
+            { head: "#be123c", body: "#f43f5e", eye: "#ffffff" },
+            { head: "#0f766e", body: "#14b8a6", eye: "#ffffff" }
+        ];
+        let colorIndex = 0;
+
+        let dx = 1;
+        let dy = 0;
+
+        let nextDx = 1;
+        let nextDy = 0;
+
+        let gameOver = false;
+        let speed = 500;
+        let loopTimer = null;
+
+        function isOccupied(x, y) {
+            const onSnake = snake.some(part => part.x === x && part.y === y);
+            const onFood = food.x === x && food.y === y;
+            const onTrap = traps.some(trap => trap.x === x && trap.y === y);
+            return onSnake || onFood || onTrap;
+        }
+
+        function spawnFood() {
+            let x, y;
+            do {
+                x = Math.floor(Math.random() * tileCount);
+                y = Math.floor(Math.random() * tileCount);
+            } while (isOccupied(x, y));
+            food = { x, y };
+        }
+
+        function spawnTrap() {
+            let x, y;
+            do {
+                x = Math.floor(Math.random() * tileCount);
+                y = Math.floor(Math.random() * tileCount);
+            } while (isOccupied(x, y) || (Math.abs(x - snake[0].x) < 3 && Math.abs(y - snake[0].y) < 3));
+            traps.push({ x, y });
+        }
+
+        function updateSpeed() {
+            speed = Math.max(90, 500 - score * 25);
+            clearInterval(loopTimer);
+            if (!gameOver) {
+                loopTimer = setInterval(gameLoop, speed);
+            }
+        }
+
+        function drawGrid() {
+            for (let row = 0; row < tileCount; row++) {
+                for (let col = 0; col < tileCount; col++) {
+                    ctx.fillStyle = (row + col) % 2 === 0 ? "#f8fafc" : "#eef2f6";
+                    ctx.fillRect(col * gridSize, row * gridSize, gridSize, gridSize);
+                }
+            }
+        }
+
+        function drawRoundedRect(x, y, size, radius, color) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.roundRect(x, y, size, size, radius);
+            ctx.fill();
+        }
+
+        function drawSnakeEyes(headPart) {
+            const px = headPart.x * gridSize;
+            const py = headPart.y * gridSize;
+            const cx = px + gridSize / 2;
+            const cy = py + gridSize / 2;
+
+            let eye1X, eye1Y, eye2X, eye2Y;
+
+            if (dx === 1) {
+                eye1X = cx + 3; eye1Y = cy - 4;
+                eye2X = cx + 3; eye2Y = cy + 4;
+            } else if (dx === -1) {
+                eye1X = cx - 3; eye1Y = cy - 4;
+                eye2X = cx - 3; eye2Y = cy + 4;
+            } else if (dy === -1) {
+                eye1X = cx - 4; eye1Y = cy - 3;
+                eye2X = cx + 4; eye2Y = cy - 3;
+            } else {
+                eye1X = cx - 4; eye1Y = cy + 3;
+                eye2X = cx + 4; eye2Y = cy + 3;
+            }
+
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(eye1X, eye1Y, 3.2, 0, Math.PI * 2);
+            ctx.arc(eye2X, eye2Y, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "#0f172a";
+            ctx.beginPath();
+            ctx.arc(eye1X + dx * 1.1, eye1Y + dy * 1.1, 1.5, 0, Math.PI * 2);
+            ctx.arc(eye2X + dx * 1.1, eye2Y + dy * 1.1, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function drawSnake() {
+            const currentColors = palette[colorIndex];
+            for (let i = snake.length - 1; i >= 0; i--) {
+                const seg = snake[i];
+                const pad = i === 0 ? 1 : 2;
+                const radius = i === 0 ? 6 : 5;
+                const color = i === 0 ? currentColors.head : currentColors.body;
+
+                drawRoundedRect(
+                    seg.x * gridSize + pad,
+                    seg.y * gridSize + pad,
+                    gridSize - pad * 2,
+                    radius,
+                    color
+                );
+            }
+            drawSnakeEyes(snake[0]);
+        }
+
+        function drawFood() {
+            const cx = food.x * gridSize + gridSize / 2;
+            const cy = food.y * gridSize + gridSize / 2;
+
+            ctx.fillStyle = "#ef4444";
+            ctx.beginPath();
+            ctx.arc(cx, cy + 1, gridSize * 0.38, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "#fca5a5";
+            ctx.beginPath();
+            ctx.arc(cx - 2.5, cy - 1.5, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = "#16a34a";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - gridSize * 0.34);
+            ctx.quadraticCurveTo(cx + 4, cy - gridSize * 0.55, cx + 6, cy - gridSize * 0.42);
+            ctx.stroke();
+        }
+
+        function drawTraps() {
+            for (let trap of traps) {
+                const x = trap.x * gridSize + 2;
+                const y = trap.y * gridSize + 2;
+                const size = gridSize - 4;
+
+                drawRoundedRect(x, y, size, 4, "#1e293b");
+
+                ctx.strokeStyle = "#f97316";
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(x + 4, y + 4);
+                ctx.lineTo(x + size - 4, y + size - 4);
+                ctx.moveTo(x + size - 4, y + 4);
+                ctx.lineTo(x + 4, y + size - 4);
+                ctx.stroke();
+            }
+        }
+
+        function triggerGameOver() {
+            gameOver = true;
+            clearInterval(loopTimer);
+
+            ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const boxW = 280;
+            const boxH = 170;
+            const boxX = (canvas.width - boxW) / 2;
+            const boxY = (canvas.height - boxH) / 2;
+
+            ctx.fillStyle = "#1e293b";
+            ctx.strokeStyle = "#f43f5e";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.roundRect(boxX, boxY, boxW, boxH, 14);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#fb7185";
+            ctx.font = "bold 28px Arial";
+            ctx.fillText("게임 오버", canvas.width / 2, boxY + 52);
+
+            ctx.fillStyle = "#f8fafc";
+            ctx.font = "18px Arial";
+            ctx.fillText("최종 점수: " + score, canvas.width / 2, boxY + 92);
+
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = "14px Arial";
+            ctx.fillText("R 키를 눌러 다시 시작", canvas.width / 2, boxY + 132);
+            ctx.textAlign = "left";
+        }
+
+        function resetGame() {
+            score = 0;
+            scoreText.textContent = score;
+            snake = [{ x: 10, y: 10 }];
+            traps = [];
+            colorIndex = 0;
+            dx = 1;
+            dy = 0;
+            nextDx = 1;
+            nextDy = 0;
+            gameOver = false;
+            speed = 500;
+            spawnFood();
+            spawnTrap();
+            clearInterval(loopTimer);
+            drawGame();
+            loopTimer = setInterval(gameLoop, speed);
+        }
+
+        document.addEventListener("keydown", changeDirection);
+
+        function changeDirection(event) {
+            if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+                event.preventDefault();
+            }
+            if ((event.key === "r" || event.key === "R") && gameOver) {
+                resetGame();
+                return;
+            }
+            if (event.key === "ArrowUp" && dy !== 1) {
+                nextDx = 0;
+                nextDy = -1;
+            }
+            if (event.key === "ArrowDown" && dy !== -1) {
+                nextDx = 0;
+                nextDy = 1;
+            }
+            if (event.key === "ArrowLeft" && dx !== 1) {
+                nextDx = -1;
+                nextDy = 0;
+            }
+            if (event.key === "ArrowRight" && dx !== -1) {
+                nextDx = 1;
+                nextDy = 0;
+            }
+        }
+
+        function moveSnake() {
+            dx = nextDx;
+            dy = nextDy;
+
+            const head = { x: snake[0].x + dx, y: snake[0].y + dy };
+
+            if (head.x < 0 || head.x >= tileCount || head.y < 0 || head.y >= tileCount) {
+                triggerGameOver();
+                return;
+            }
+
+            for (let i = 0; i < snake.length; i++) {
+                if (snake[i].x === head.x && snake[i].y === head.y) {
+                    triggerGameOver();
+                    return;
+                }
+            }
+
+            for (let trap of traps) {
+                if (trap.x === head.x && trap.y === head.y) {
+                    triggerGameOver();
+                    return;
+                }
+            }
+
+            snake.unshift(head);
+
+            if (head.x === food.x && head.y === food.y) {
+                score++;
+                scoreText.textContent = score;
+                colorIndex = (colorIndex + 1) % palette.length;
+                spawnFood();
+                if (score % 2 === 0 && traps.length < 15) {
+                    spawnTrap();
+                }
+                updateSpeed();
+            } else {
+                snake.pop();
+            }
+        }
+
+        function drawGame() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawGrid();
+            drawTraps();
+            drawSnake();
+            drawFood();
+        }
+
+        function gameLoop() {
+            if (gameOver) return;
+            moveSnake();
+            if (gameOver) return;
+            drawGame();
+        }
+
+        spawnTrap();
+        drawGame();
+        loopTimer = setInterval(gameLoop, speed);
+    </script>
+
+</body>
+
+</html>
