@@ -1,0 +1,1416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Dojo King: Road to MMA / 도장 킹: MMA로의 길</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background-color: #090a0f;
+            color: #ffffff;
+            font-family: 'Segoe UI', 'Malgun Gothic', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        canvas {
+            border: 3px solid #e63946;
+            border-radius: 8px;
+            box-shadow: 0 0 35px rgba(230, 57, 70, 0.35);
+            background: #14151f;
+        }
+        .controls-bar {
+            margin-top: 10px;
+            font-size: 13px;
+            color: #adb5bd;
+            text-align: center;
+            background: #161822;
+            padding: 8px 18px;
+            border-radius: 6px;
+            border: 1px solid #2b2d42;
+        }
+        .controls-bar span {
+            color: #ffd166;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas" width="960" height="500"></canvas>
+
+    <div class="controls-bar">
+        <span>A / D</span> Move (이동)  | 
+        <span>W</span> Jump (점프)  | 
+        <span>S</span> Guard (방어)  | 
+        <span>J</span> Punch (주먹)  | 
+        <span>K</span> Kick (발차기)  | 
+        <span>L</span> Special 100% (필살기)  | 
+        <span>Enter</span> Select / Next (선택/다음)
+    </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// --- AUDIO SYNTHESIZER ---
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+
+function playTone(freq, type, duration, vol = 0.12, slideTo = null) {
+    try {
+        if (!audioCtx) audioCtx = new AudioCtx();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        if (slideTo) {
+            osc.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + duration);
+        }
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    } catch (e) {}
+}
+
+function sfxPunch() { playTone(220, 'triangle', 0.09, 0.14, 90); }
+function sfxKick() { playTone(160, 'sawtooth', 0.13, 0.16, 65); }
+function sfxHit() { playTone(110, 'square', 0.15, 0.2, 40); }
+function sfxBlock() { playTone(520, 'sine', 0.08, 0.12, 300); }
+function sfxSpecial() { playTone(320, 'sawtooth', 0.35, 0.2, 880); }
+function sfxGong() { playTone(140, 'sine', 0.7, 0.25, 70); }
+
+// --- GAME DATA ---
+const CHARACTERS = [
+    {
+        id: 'taeho',
+        name: 'TAE-HO / 태호',
+        style: 'Taekwondo / 태권도',
+        color: '#38bdf8',
+        darkColor: '#0369a1',
+        skin: '#f1c27d',
+        belt: '#111111',
+        speed: 6.8,
+        jump: -16.5,
+        punchDmg: 9,
+        kickDmg: 15,
+        specialName: 'Tornado Kick / 회오리 발차기',
+        specialType: 'dash'
+    },
+    {
+        id: 'ryuji',
+        name: 'RYUJI / 류지',
+        style: 'Karate / 가라테',
+        color: '#f43f5e',
+        darkColor: '#9f1239',
+        skin: '#e0ac69',
+        belt: '#111111',
+        speed: 5.8,
+        jump: -15.0,
+        punchDmg: 12,
+        kickDmg: 14,
+        specialName: 'Dragon Wave / 용의 파동',
+        specialType: 'wave'
+    },
+    {
+        id: 'jack',
+        name: 'JACK / 잭',
+        style: 'Boxing / 복싱',
+        color: '#facc15',
+        darkColor: '#a16207',
+        skin: '#c68642',
+        belt: '#dc2626',
+        speed: 7.2,
+        jump: -14.5,
+        punchDmg: 14,
+        kickDmg: 11,
+        specialName: 'Thunder Rush / 번개 러시',
+        specialType: 'dash'
+    },
+    {
+        id: 'hana',
+        name: 'HANA / 하나',
+        style: 'Hapkido / 합기도',
+        color: '#10b981',
+        darkColor: '#047857',
+        skin: '#ffdbac',
+        belt: '#111111',
+        speed: 6.4,
+        jump: -15.8,
+        punchDmg: 10,
+        kickDmg: 14,
+        specialName: 'Spirit Burst / 기 폭발',
+        specialType: 'wave'
+    }
+];
+
+const BOSS_CHAR = {
+    id: 'boss',
+    name: 'IRON KANG / 강철 강 (BOSS)',
+    style: 'Grandmaster / 최종 보스',
+    color: '#ff5500',
+    darkColor: '#7c2d12',
+    skin: '#d99b66',
+    belt: '#ffd700',
+    speed: 6.6,
+    jump: -15.5,
+    punchDmg: 15,
+    kickDmg: 19,
+    specialName: 'Meteor Crash / 유성 충돌',
+    specialType: 'wave'
+};
+
+const ARENAS = [
+    { id: 'dojang', name: 'Seoul Dojang / 서울 도장', accent: '#e63946' },
+    { id: 'rooftop', name: 'Neon Rooftop / 네온 옥상', accent: '#00f5d4' },
+    { id: 'temple', name: 'Sunset Temple / 석양 사원', accent: '#ff9e00' },
+    { id: 'octagon', name: 'MMA Octagon / MMA 옥타곤', accent: '#ffd166' }
+];
+
+// --- GAME STATE ---
+const GRAVITY = 0.75;
+const GROUND_Y = 415;
+
+let gameState = 'SELECT_CHAR';
+let selectedCharIdx = 0;
+let selectedArenaIdx = 0;
+let currentStage = 1;
+const MAX_NORMAL_STAGES = 5;
+
+let roundNum = 1;
+let p1RoundsWon = 0;
+let p2RoundsWon = 0;
+let roundTimer = 60;
+let timerFrames = 0;
+let stateTimer = 0;
+let bannerText = '';
+let bannerSub = '';
+
+let screenShake = 0;
+let hitStop = 0;
+let particles = [];
+let projectiles = [];
+let floatingTexts = [];
+
+// --- DETAILED CHARACTER RENDERER ---
+function drawDetailedFighter(fighter, overrideX = null, overrideY = null, scaleOverride = null, forceFacing = null) {
+    const d = fighter.data;
+    const x = overrideX !== null ? overrideX : fighter.x;
+    const y = overrideY !== null ? overrideY : fighter.y;
+    const w = fighter.width;
+    const facing = forceFacing !== null ? forceFacing : fighter.facing;
+    const scale = scaleOverride !== null ? scaleOverride : (fighter.isBoss ? 1.16 : 1.0);
+    const cx = x + (w * scale) / 2;
+
+    const isFlashing = fighter.hitStun > 0 && fighter.hitStun % 4 < 2;
+    const mainCol = isFlashing ? '#ffffff' : d.color;
+    const shadeCol = isFlashing ? '#e2e8f0' : d.darkColor;
+    const skinCol = isFlashing ? '#ffffff' : d.skin;
+
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // Ombre portée au sol
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.beginPath();
+    ctx.ellipse(cx, GROUND_Y + 6, 32 * scale, 8 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const swing = Math.sin(fighter.walkCycle) * 13 * scale;
+    const hipY = y - 40 * scale;
+    const shoulderY = y - 78 * scale;
+    const headY = y - 96 * scale;
+
+    // --- JAMBE ARRIÈRE ---
+    ctx.strokeStyle = shadeCol;
+    ctx.lineWidth = 14 * scale;
+    ctx.beginPath();
+    ctx.moveTo(cx - facing * 4 * scale, hipY);
+    ctx.lineTo(cx - swing * facing, GROUND_Y - 6 * scale);
+    ctx.stroke();
+
+    // Pied arrière
+    ctx.fillStyle = skinCol;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(cx - swing * facing + facing * 6 * scale, GROUND_Y - 3 * scale, 10 * scale, 5 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // --- JAMBE AVANT / COUP DE PIED ---
+    ctx.strokeStyle = mainCol;
+    ctx.lineWidth = 15 * scale;
+    ctx.beginPath();
+    ctx.moveTo(cx + facing * 4 * scale, hipY);
+    let footX = cx + swing * facing;
+    let footY = GROUND_Y - 6 * scale;
+
+    if (fighter.attackType === 'kick') {
+        footX = cx + facing * 76 * scale;
+        footY = y - 58 * scale;
+    }
+    ctx.lineTo(footX, footY);
+    ctx.stroke();
+
+    // Pied avant
+    ctx.fillStyle = skinCol;
+    ctx.beginPath();
+    ctx.ellipse(footX + facing * 5 * scale, footY, 11 * scale, 5.5 * scale, fighter.attackType === 'kick' ? -0.3 * facing : 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Effet d'arc sur coup de pied
+    if (fighter.attackType === 'kick') {
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(cx + facing * 22 * scale, y - 50 * scale, 56 * scale, -0.55, 0.35);
+        ctx.stroke();
+    }
+
+    // --- TORSE / DOBOK / SHORT ---
+    ctx.fillStyle = mainCol;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 17 * scale, shoulderY);
+    ctx.lineTo(cx + 17 * scale, shoulderY);
+    ctx.lineTo(cx + 13 * scale, hipY + 8 * scale);
+    ctx.lineTo(cx - 13 * scale, hipY + 8 * scale);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Ombrage latéral du torse
+    ctx.fillStyle = shadeCol;
+    const shadeX = facing === 1 ? cx - 17 * scale : cx + 6 * scale;
+    ctx.fillRect(shadeX, shoulderY + 2 * scale, 11 * scale, (hipY - shoulderY) + 4 * scale);
+
+    // Ceinture avec bouts qui bougent
+    ctx.fillStyle = d.belt;
+    ctx.fillRect(cx - 14 * scale, hipY - 3 * scale, 28 * scale, 7 * scale);
+    ctx.strokeRect(cx - 14 * scale, hipY - 3 * scale, 28 * scale, 7 * scale);
+
+    const beltWave = Math.sin(Date.now() * 0.012) * 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - facing * 12 * scale, hipY + 2 * scale);
+    ctx.lineTo(cx - facing * 24 * scale, hipY + 12 * scale + beltWave);
+    ctx.lineTo(cx - facing * 18 * scale, hipY + 14 * scale + beltWave);
+    ctx.closePath();
+    ctx.fill();
+
+    // --- BRAS ARRIÈRE ---
+    ctx.strokeStyle = shadeCol;
+    ctx.lineWidth = 11 * scale;
+    ctx.beginPath();
+    ctx.moveTo(cx - facing * 8 * scale, shoulderY + 6 * scale);
+    ctx.lineTo(cx + facing * 12 * scale, shoulderY + 22 * scale);
+    ctx.stroke();
+
+    // --- TÊTE & VISAGE ---
+    ctx.fillStyle = skinCol;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, headY, 15 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cheveux / Coupe
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(cx, headY - 2 * scale, 15.5 * scale, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.fill();
+
+    // Œil & sourcil expressif
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(cx + facing * 6 * scale, headY + 1 * scale, 2.5 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + facing * 2 * scale, headY - 3 * scale);
+    ctx.lineTo(cx + facing * 10 * scale, headY - 1 * scale);
+    ctx.stroke();
+
+    // Bandeau de combat
+    ctx.fillStyle = fighter.isBoss ? '#ffd700' : '#ffffff';
+    ctx.fillRect(cx - 15 * scale, headY - 7 * scale, 30 * scale, 5.5 * scale);
+    ctx.strokeRect(cx - 15 * scale, headY - 7 * scale, 30 * scale, 5.5 * scale);
+
+    const bandWave = Math.sin(Date.now() * 0.015) * 5;
+    ctx.beginPath();
+    ctx.moveTo(cx - facing * 15 * scale, headY - 4 * scale);
+    ctx.lineTo(cx - facing * 34 * scale, headY - 9 * scale + bandWave);
+    ctx.lineTo(cx - facing * 34 * scale, headY + 1 * scale + bandWave);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // --- BRAS AVANT / POING ---
+    ctx.strokeStyle = mainCol;
+    ctx.lineWidth = 12 * scale;
+    ctx.beginPath();
+    ctx.moveTo(cx + facing * 6 * scale, shoulderY + 6 * scale);
+
+    let handX = cx + facing * 18 * scale;
+    let handY = shoulderY + 20 * scale;
+
+    if (fighter.attackType === 'punch') {
+        handX = cx + facing * 56 * scale;
+        handY = shoulderY + 8 * scale;
+    } else if (fighter.isGuarding) {
+        handX = cx + facing * 20 * scale;
+        handY = shoulderY - 8 * scale;
+    }
+    ctx.lineTo(handX, handY);
+    ctx.stroke();
+
+    // Poing / Gant
+    ctx.fillStyle = fighter.attackType === 'punch' ? '#ffd166' : skinCol;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(handX, handY, 7.5 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bouclier de garde
+    if (fighter.isGuarding) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(cx + facing * 25 * scale, y - 58 * scale, 32 * scale, -Math.PI / 2.4, Math.PI / 2.4);
+        ctx.stroke();
+    }
+
+    ctx.restore();
+}
+
+// --- DETAILED ARENA RENDERERS ---
+function drawSeoulDojang() {
+    // Mur bois sombre & panneaux éclairés
+    ctx.fillStyle = '#181312';
+    ctx.fillRect(0, 0, canvas.width, GROUND_Y);
+
+    const panels = [90, 310, 530, 750];
+    panels.forEach(px => {
+        ctx.fillStyle = '#2e211b';
+        ctx.fillRect(px, 65, 120, 235);
+        ctx.fillStyle = '#f4e4c1';
+        ctx.fillRect(px + 10, 75, 100, 215);
+
+        // Treillis du panneau
+        ctx.strokeStyle = '#3b281e';
+        ctx.lineWidth = 3;
+        for (let gy = 125; gy < 285; gy += 50) {
+            ctx.beginPath();
+            ctx.moveTo(px + 10, gy);
+            ctx.lineTo(px + 110, gy);
+            ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(px + 60, 75);
+        ctx.lineTo(px + 60, 290);
+        ctx.stroke();
+    });
+
+    // Piliers porteurs
+    ctx.fillStyle = '#261812';
+    [40, 240, 480, 720, 920].forEach(colX => {
+        ctx.fillRect(colX - 12, 0, 24, GROUND_Y);
+    });
+
+    // Emblème central Dojang
+    ctx.fillStyle = 'rgba(230, 57, 70, 0.18)';
+    ctx.beginPath();
+    ctx.arc(canvas.width / 2, 185, 65, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e63946';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Lanternes rouges suspendues
+    [150, 810].forEach((lx, i) => {
+        const sw = Math.sin(Date.now() * 0.002 + i) * 4;
+        ctx.strokeStyle = '#a89f91';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(lx + sw, 0);
+        ctx.lineTo(lx + sw, 105);
+        ctx.stroke();
+
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.ellipse(lx + sw, 125, 18, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    });
+
+    // Sol Tatami avec bordure rouge
+    ctx.fillStyle = '#2d3a2e';
+    ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(0, GROUND_Y, canvas.width, 8);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 2;
+    for (let x = 0; x <= canvas.width; x += 120) {
+        ctx.beginPath();
+        ctx.moveTo(x, GROUND_Y + 8);
+        ctx.lineTo(x - 35, canvas.height);
+        ctx.stroke();
+    }
+}
+
+function drawNeonRooftop() {
+    const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+    sky.addColorStop(0, '#070913');
+    sky.addColorStop(1, '#1b1638');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, canvas.width, GROUND_Y);
+
+    // Pleine lune
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(780, 95, 36, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Gratte-ciels et fenêtres éclairées
+    const buildings = [
+        { x: 20, w: 110, h: 240, col: '#111629' },
+        { x: 145, w: 95, h: 185, col: '#161d36' },
+        { x: 255, w: 130, h: 270, col: '#0e1324' },
+        { x: 560, w: 120, h: 230, col: '#12182e' },
+        { x: 695, w: 105, h: 195, col: '#18203c' },
+        { x: 815, w: 125, h: 255, col: '#0d1222' }
+    ];
+
+    buildings.forEach(b => {
+        const by = GROUND_Y - b.h;
+        ctx.fillStyle = b.col;
+        ctx.fillRect(b.x, by, b.w, b.h);
+
+        // Fenêtres
+        for (let wy = by + 16; wy < GROUND_Y - 25; wy += 24) {
+            for (let wx = b.x + 14; wx < b.x + b.w - 20; wx += 22) {
+                if ((wx + wy) % 3 !== 0) {
+                    ctx.fillStyle = (wx * wy) % 5 === 0 ? '#00f5d4' : '#fde047';
+                    ctx.fillRect(wx, wy, 9, 12);
+                }
+            }
+        }
+    });
+
+    // Enseigne néon centrale
+    ctx.strokeStyle = '#ff2a85';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(395, 115, 170, 44);
+    ctx.fillStyle = '#00f5d4';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SEOUL NIGHT / 밤', 480, 143);
+
+    // Garde-corps du toit
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y - 38);
+    ctx.lineTo(canvas.width, GROUND_Y - 38);
+    ctx.stroke();
+
+    for (let rx = 30; rx < canvas.width; rx += 60) {
+        ctx.beginPath();
+        ctx.moveTo(rx, GROUND_Y - 38);
+        ctx.lineTo(rx, GROUND_Y);
+        ctx.stroke();
+    }
+
+    // Sol en béton
+    ctx.fillStyle = '#1e2230';
+    ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+    ctx.strokeStyle = '#00f5d4';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(canvas.width, GROUND_Y);
+    ctx.stroke();
+}
+
+function drawSunsetTemple() {
+    const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+    sky.addColorStop(0, '#2b1055');
+    sky.addColorStop(0.55, '#d9483b');
+    sky.addColorStop(1, '#ffb703');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, canvas.width, GROUND_Y);
+
+    // Grand soleil couchant
+    ctx.fillStyle = '#fff3b0';
+    ctx.beginPath();
+    ctx.arc(480, 235, 92, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Montagnes lointaines
+    ctx.fillStyle = '#4a1c40';
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(180, 235);
+    ctx.lineTo(360, GROUND_Y);
+    ctx.lineTo(620, 220);
+    ctx.lineTo(820, GROUND_Y);
+    ctx.lineTo(960, 250);
+    ctx.lineTo(960, GROUND_Y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Arche / Torii & Toit de temple
+    ctx.fillStyle = '#1f1118';
+    // Piliers du portique
+    ctx.fillRect(250, 175, 22, GROUND_Y - 175);
+    ctx.fillRect(688, 175, 22, GROUND_Y - 175);
+    // Linteau supérieur incurvé
+    ctx.beginPath();
+    ctx.moveTo(205, 175);
+    ctx.quadraticCurveTo(480, 152, 755, 175);
+    ctx.lineTo(745, 192);
+    ctx.quadraticCurveTo(480, 170, 215, 192);
+    ctx.closePath();
+    ctx.fill();
+
+    // Traverse inférieure
+    ctx.fillRect(235, 212, 490, 14);
+
+    // Sol en pierre du temple
+    ctx.fillStyle = '#362626';
+    ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+    ctx.strokeStyle = '#ff9e00';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(canvas.width, GROUND_Y);
+    ctx.stroke();
+}
+
+function drawMmaOctagon() {
+    // Arène sombre avec projecteurs de stade
+    const bg = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+    bg.addColorStop(0, '#090b10');
+    bg.addColorStop(1, '#1a202c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, canvas.width, GROUND_Y);
+
+    // Cônes de lumière des projecteurs
+    [220, 480, 740].forEach(lx => {
+        const cone = ctx.createLinearGradient(lx, 30, lx, GROUND_Y);
+        cone.addColorStop(0, 'rgba(255, 248, 220, 0.22)');
+        cone.addColorStop(1, 'rgba(255, 248, 220, 0.0)');
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.moveTo(lx - 25, 30);
+        ctx.lineTo(lx + 25, 30);
+        ctx.lineTo(lx + 150, GROUND_Y);
+        ctx.lineTo(lx - 150, GROUND_Y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Spot lumineux
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(lx - 22, 24, 44, 10);
+    });
+
+    // Grillages métalliques de l'octogone (losanges / maillage)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+    ctx.lineWidth = 1.5;
+    for (let gx = 60; gx <= canvas.width - 60; gx += 28) {
+        ctx.beginPath();
+        ctx.moveTo(gx, 95);
+        ctx.lineTo(gx, GROUND_Y);
+        ctx.stroke();
+    }
+    for (let gy = 105; gy < GROUND_Y; gy += 28) {
+        ctx.beginPath();
+        ctx.moveTo(60, gy);
+        ctx.lineTo(canvas.width - 60, gy);
+        ctx.stroke();
+    }
+
+    // Poteaux d'angle rembourrés
+    const posts = [60, 340, 620, 900];
+    posts.forEach((px, idx) => {
+        ctx.fillStyle = idx % 2 === 0 ? '#dc2626' : '#2563eb';
+        ctx.fillRect(px - 10, 85, 20, GROUND_Y - 85);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px - 10, 85, 20, GROUND_Y - 85);
+    });
+
+    // Tapis de l'Octogone
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, GROUND_Y);
+    ctx.lineTo(canvas.width, GROUND_Y);
+    ctx.stroke();
+
+    // Ligne centrale de combat sur le tapis
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(canvas.width / 2 - 90, GROUND_Y + 26);
+    ctx.lineTo(canvas.width / 2 + 90, GROUND_Y + 26);
+    ctx.stroke();
+}
+
+function drawArenaById(arenaId) {
+    if (arenaId === 'dojang') drawSeoulDojang();
+    else if (arenaId === 'rooftop') drawNeonRooftop();
+    else if (arenaId === 'temple') drawSunsetTemple();
+    else drawMmaOctagon();
+}
+
+// --- PROJECTILE & FIGHTER CLASSES ---
+class Projectile {
+    constructor(x, y, dir, color, owner, damage) {
+        this.x = x;
+        this.y = y;
+        this.dir = dir;
+        this.color = color;
+        this.owner = owner;
+        this.damage = damage;
+        this.speed = 12;
+        this.radius = 22;
+        this.active = true;
+    }
+
+    update(target) {
+        this.x += this.dir * this.speed;
+        if (this.x < -50 || this.x > canvas.width + 50) {
+            this.active = false;
+            return;
+        }
+        if (
+            this.x + this.radius > target.x &&
+            this.x - this.radius < target.x + target.width &&
+            this.y + this.radius > target.y - target.height &&
+            this.y - this.radius < target.y
+        ) {
+            target.takeHit(this.damage, this.dir * 12, this.color, true);
+            this.active = false;
+        }
+    }
+
+    draw() {
+        ctx.save();
+        ctx.shadowColor = this.color;
+        ctx.shadowBlur = 20;
+        ctx.fillStyle = this.color;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.radius * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+class Fighter {
+    constructor(charData, x, facing, isBoss = false, stageScale = 1) {
+        this.data = charData;
+        this.startX = x;
+        this.x = x;
+        this.y = GROUND_Y;
+        this.width = isBoss ? 54 : 46;
+        this.height = isBoss ? 112 : 98;
+        this.facing = facing;
+        this.isBoss = isBoss;
+
+        this.maxHp = isBoss ? 150 : Math.round(100 * stageScale);
+        this.hp = this.maxHp;
+        this.energy = 0;
+
+        this.vx = 0;
+        this.vy = 0;
+        this.speed = charData.speed;
+        this.jumpForce = charData.jump;
+
+        this.isGuarding = false;
+        this.attackType = null;
+        this.attackFrame = 0;
+        this.attackCooldown = 0;
+        this.hitStun = 0;
+        this.combo = 0;
+        this.comboTimer = 0;
+        this.walkCycle = 0;
+        this.dashTimer = 0;
+    }
+
+    resetForRound() {
+        this.x = this.startX;
+        this.y = GROUND_Y;
+        this.vx = 0;
+        this.vy = 0;
+        this.hp = this.maxHp;
+        this.isGuarding = false;
+        this.attackType = null;
+        this.attackFrame = 0;
+        this.attackCooldown = 0;
+        this.hitStun = 0;
+        this.combo = 0;
+        this.comboTimer = 0;
+        this.dashTimer = 0;
+    }
+
+    startAttack(type) {
+        if (this.attackCooldown > 0 || this.hitStun > 0 || this.isGuarding) return;
+        if (type === 'punch') {
+            this.attackType = 'punch';
+            this.attackFrame = 10;
+            this.attackCooldown = 20;
+            sfxPunch();
+        } else if (type === 'kick') {
+            this.attackType = 'kick';
+            this.attackFrame = 14;
+            this.attackCooldown = 30;
+            sfxKick();
+        } else if (type === 'special' && this.energy >= 100) {
+            this.energy = 0;
+            this.attackType = 'special';
+            this.attackFrame = 18;
+            this.attackCooldown = 36;
+            sfxSpecial();
+
+            if (this.data.specialType === 'wave') {
+                const sx = this.facing === 1 ? this.x + this.width + 18 : this.x - 18;
+                projectiles.push(new Projectile(sx, this.y - 55, this.facing, this.data.color, this, 26));
+            } else {
+                this.dashTimer = 14;
+                this.vx = this.facing * 16;
+            }
+        }
+    }
+
+    takeHit(damage, knockbackX, effectColor, isSpecial = false) {
+        if (this.isGuarding && !isSpecial) {
+            const chip = Math.max(2, Math.floor(damage * 0.2));
+            this.hp = Math.max(0, this.hp - chip);
+            this.vx = knockbackX * 0.4;
+            this.hitStun = 6;
+            sfxBlock();
+            spawnParticles(this.x + this.width / 2, this.y - 55, '#ffffff', 8);
+            floatingTexts.push({ x: this.x + 20, y: this.y - 95, text: 'GUARD! / 방어!', color: '#ffffff', life: 28 });
+            return;
+        }
+
+        this.hp = Math.max(0, this.hp - damage);
+        this.energy = Math.min(100, this.energy + 16);
+        this.hitStun = isSpecial ? 22 : 13;
+        this.vx = knockbackX;
+        this.vy = isSpecial ? -7.5 : -4;
+        screenShake = isSpecial ? 14 : 7;
+        hitStop = isSpecial ? 5 : 3;
+        sfxHit();
+        spawnParticles(this.x + this.width / 2, this.y - 55, effectColor, isSpecial ? 28 : 14);
+        floatingTexts.push({ x: this.x + 20, y: this.y - 95, text: `-${damage}`, color: '#ffd166', life: 32 });
+    }
+
+    update(opponent) {
+        if (this.comboTimer > 0) {
+            this.comboTimer--;
+            if (this.comboTimer === 0) this.combo = 0;
+        }
+
+        if (this.dashTimer > 0) {
+            this.dashTimer--;
+            this.x += this.vx;
+            if (this.dashTimer % 2 === 0) {
+                spawnParticles(this.x + this.width / 2, this.y - 45, this.data.color, 3);
+            }
+            if (Math.abs(this.x - opponent.x) < 60 && this.attackFrame > 0) {
+                this.attackFrame = 0;
+                this.dashTimer = 0;
+                this.combo++;
+                this.comboTimer = 100;
+                opponent.takeHit(26, this.facing * 13, this.data.color, true);
+            }
+        } else if (this.hitStun > 0) {
+            this.hitStun--;
+            this.x += this.vx * 0.65;
+        } else if (!this.isGuarding) {
+            this.x += this.vx;
+            if (Math.abs(this.vx) > 0.1 && this.y === GROUND_Y) {
+                this.walkCycle += 0.24;
+            } else {
+                this.walkCycle = 0;
+            }
+        }
+
+        this.y += this.vy;
+        if (this.y < GROUND_Y) {
+            this.vy += GRAVITY;
+        } else {
+            this.y = GROUND_Y;
+            this.vy = 0;
+        }
+
+        if (this.x < 30) this.x = 30;
+        if (this.x + this.width > canvas.width - 30) this.x = canvas.width - 30 - this.width;
+
+        if (this.y === GROUND_Y && this.hitStun <= 0 && !this.attackType) {
+            this.facing = (opponent.x > this.x) ? 1 : -1;
+        }
+
+        if (this.attackCooldown > 0) this.attackCooldown--;
+        if (this.attackFrame > 0) {
+            this.attackFrame--;
+            if (this.attackType === 'punch' && this.attackFrame === 6) {
+                this.checkMeleeHit(opponent, 56, this.data.punchDmg, 6.5);
+            } else if (this.attackType === 'kick' && this.attackFrame === 9) {
+                this.checkMeleeHit(opponent, 76, this.data.kickDmg, 9.5);
+            }
+        } else {
+            this.attackType = null;
+        }
+    }
+
+    checkMeleeHit(opponent, reach, dmg, knockback) {
+        const hitX = this.facing === 1 ? this.x + this.width : this.x - reach;
+        const hitY = this.y - this.height + 20;
+        if (
+            hitX < opponent.x + opponent.width &&
+            hitX + reach > opponent.x &&
+            hitY < opponent.y &&
+            hitY + 65 > opponent.y - opponent.height
+        ) {
+            this.energy = Math.min(100, this.energy + 24);
+            this.combo++;
+            this.comboTimer = 100;
+            opponent.takeHit(dmg, this.facing * knockback, this.data.color, false);
+        }
+    }
+
+    draw() {
+        drawDetailedFighter(this);
+    }
+}
+
+let p1 = null;
+let p2 = null;
+
+// --- INPUT & FLOW ---
+const keys = {};
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+
+    if (gameState === 'SELECT_CHAR') {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+            selectedCharIdx = (selectedCharIdx - 1 + CHARACTERS.length) % CHARACTERS.length;
+            sfxBlock();
+        } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+            selectedCharIdx = (selectedCharIdx + 1) % CHARACTERS.length;
+            sfxBlock();
+        } else if (e.code === 'Enter' || e.code === 'Space') {
+            gameState = 'SELECT_ARENA';
+            sfxGong();
+        }
+        return;
+    }
+
+    if (gameState === 'SELECT_ARENA') {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+            selectedArenaIdx = (selectedArenaIdx - 1 + ARENAS.length) % ARENAS.length;
+            sfxBlock();
+        } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+            selectedArenaIdx = (selectedArenaIdx + 1) % ARENAS.length;
+            sfxBlock();
+        } else if (e.code === 'Enter' || e.code === 'Space') {
+            startTournamentMatch(1);
+        }
+        return;
+    }
+
+    if (gameState === 'FIGHT') {
+        if (e.code === 'KeyJ') p1.startAttack('punch');
+        if (e.code === 'KeyK') p1.startAttack('kick');
+        if (e.code === 'KeyL') p1.startAttack('special');
+    }
+
+    if (gameState === 'STAGE_CLEAR' && (e.code === 'Enter' || e.code === 'Space')) {
+        startTournamentMatch(currentStage + 1);
+    }
+
+    if ((gameState === 'GAME_OVER' || gameState === 'MMA_CHAMPION') && (e.code === 'Enter' || e.code === 'KeyR')) {
+        currentStage = 1;
+        gameState = 'SELECT_CHAR';
+    }
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+function getOpponentForStage(stage) {
+    if (stage > MAX_NORMAL_STAGES) {
+        return { data: BOSS_CHAR, isBoss: true, scale: 1.0 };
+    }
+    const pool = CHARACTERS.filter((_, idx) => idx !== selectedCharIdx);
+    const chosen = pool[(stage - 1) % pool.length];
+    return { data: chosen, isBoss: false, scale: 0.85 + stage * 0.08 };
+}
+
+function startTournamentMatch(stageNum) {
+    currentStage = stageNum;
+    roundNum = 1;
+    p1RoundsWon = 0;
+    p2RoundsWon = 0;
+
+    const opp = getOpponentForStage(stageNum);
+    p1 = new Fighter(CHARACTERS[selectedCharIdx], 200, 1, false, 1);
+    p2 = new Fighter(opp.data, 700, -1, opp.isBoss, opp.scale);
+
+    beginRound();
+}
+
+function beginRound() {
+    p1.resetForRound();
+    p2.resetForRound();
+    projectiles = [];
+    particles = [];
+    roundTimer = 60;
+    timerFrames = 0;
+    gameState = 'INTRO';
+    stateTimer = 85;
+
+    const stageLabel = currentStage > MAX_NORMAL_STAGES
+        ? 'FINAL BOSS / 최종 보스전'
+        : `STAGE ${currentStage} / ${MAX_NORMAL_STAGES}단계`;
+    bannerText = `ROUND ${roundNum} - FIGHT! / ${roundNum}라운드 - 시작!`;
+    bannerSub = `${stageLabel} : ${p2.data.name}`;
+    sfxGong();
+}
+
+function handleFightInputAndAI() {
+    p1.vx = 0;
+    p1.isGuarding = Boolean(keys['KeyS']) && p1.y === GROUND_Y;
+    if (!p1.isGuarding && p1.dashTimer <= 0) {
+        if (keys['KeyA']) p1.vx = -p1.speed;
+        if (keys['KeyD']) p1.vx = p1.speed;
+        if (keys['KeyW'] && p1.y === GROUND_Y) p1.vy = p1.jumpForce;
+    }
+
+    const dist = p1.x - p2.x;
+    const aggression = 0.03 + currentStage * 0.012;
+    p2.isGuarding = false;
+
+    if (p2.dashTimer <= 0) {
+        if (p2.energy >= 100 && Math.abs(dist) > 130 && Math.random() < 0.05) {
+            p2.vx = 0;
+            p2.startAttack('special');
+        } else if (p1.attackType && Math.abs(dist) < 110 && Math.random() < 0.08 + currentStage * 0.03) {
+            p2.vx = 0;
+            p2.isGuarding = p2.y === GROUND_Y;
+        } else if (Math.abs(dist) > 82) {
+            p2.vx = Math.sign(dist) * (p2.speed * (0.65 + currentStage * 0.05));
+        } else {
+            p2.vx = 0;
+            if (Math.random() < aggression) {
+                p2.startAttack(Math.random() < 0.5 ? 'punch' : 'kick');
+            }
+        }
+
+        if (Math.random() < 0.012 && p2.y === GROUND_Y) {
+            p2.vy = p2.jumpForce;
+        }
+    }
+}
+
+function checkRoundOutcome() {
+    if (p1.hp <= 0 || p2.hp <= 0 || roundTimer <= 0) {
+        const p1WonRound = p1.hp >= p2.hp;
+        if (p1WonRound) p1RoundsWon++;
+        else p2RoundsWon++;
+
+        gameState = 'ROUND_END';
+        stateTimer = 110;
+        bannerText = roundTimer <= 0 ? 'TIME OVER! / 시간 종료!' : 'K.O.! / 케이오!';
+        bannerSub = p1WonRound ? 'P1 WINS ROUND / 플레이어 1 라운드 승리' : 'CPU WINS ROUND / 상대 라운드 승리';
+        sfxGong();
+    }
+}
+
+function spawnParticles(x, y, color, count = 12) {
+    for (let i = 0; i < count; i++) {
+        particles.push({
+            x, y,
+            vx: (Math.random() - 0.5) * 14,
+            vy: (Math.random() - 0.5) * 14,
+            life: 24,
+            color
+        });
+    }
+}
+
+function drawHUD() {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(35, 25, 360, 24);
+    ctx.fillRect(565, 25, 360, 24);
+
+    ctx.fillStyle = p1.data.color;
+    ctx.fillRect(35, 25, 360 * (p1.hp / p1.maxHp), 24);
+
+    ctx.fillStyle = p2.data.color;
+    const p2W = 360 * (p2.hp / p2.maxHp);
+    ctx.fillRect(565 + (360 - p2W), 25, p2W, 24);
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(35, 25, 360, 24);
+    ctx.strokeRect(565, 25, 360, 24);
+
+    ctx.fillStyle = '#181924';
+    ctx.fillRect(35, 54, 240, 10);
+    ctx.fillRect(685, 54, 240, 10);
+
+    ctx.fillStyle = p1.energy >= 100 ? '#ffd166' : '#90e0ef';
+    ctx.fillRect(35, 54, 240 * (p1.energy / 100), 10);
+
+    ctx.fillStyle = p2.energy >= 100 ? '#ffd166' : '#ff85a1';
+    const p2EW = 240 * (p2.energy / 100);
+    ctx.fillRect(685 + (240 - p2EW), 54, p2EW, 10);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 14px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(p1.data.name, 35, 82);
+    for (let r = 0; r < 2; r++) {
+        ctx.fillStyle = r < p1RoundsWon ? '#ffd166' : '#3a3d52';
+        ctx.beginPath();
+        ctx.arc(365 + r * 20, 77, 6, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(p2.data.name, 925, 82);
+    for (let r = 0; r < 2; r++) {
+        ctx.fillStyle = r < p2RoundsWon ? '#ffd166' : '#3a3d52';
+        ctx.beginPath();
+        ctx.arc(575 + r * 20, 77, 6, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = roundTimer <= 10 ? '#e63946' : '#ffd166';
+    ctx.font = 'bold 34px "Segoe UI", sans-serif';
+    ctx.fillText(roundTimer, canvas.width / 2, 48);
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 12px "Segoe UI", "Malgun Gothic", sans-serif';
+    const stageStr = currentStage > MAX_NORMAL_STAGES ? 'FINAL BOSS / 최종 보스' : `STAGE ${currentStage}/${MAX_NORMAL_STAGES}단계`;
+    ctx.fillText(stageStr, canvas.width / 2, 68);
+
+    ctx.font = 'bold 18px "Segoe UI", "Malgun Gothic", sans-serif';
+    if (p1.combo >= 2) {
+        ctx.textAlign = 'left';
+        ctx.fillStyle = p1.data.color;
+        ctx.fillText(`${p1.combo} HIT COMBO! / ${p1.combo}콤보!`, 35, 110);
+    }
+    if (p2.combo >= 2) {
+        ctx.textAlign = 'right';
+        ctx.fillStyle = p2.data.color;
+        ctx.fillText(`${p2.combo} HIT COMBO! / ${p2.combo}콤보!`, 925, 110);
+    }
+}
+
+function drawSelectCharacterScreen() {
+    ctx.fillStyle = '#12131d';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 30px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.fillText('SELECT YOUR FIGHTER / 캐릭터 선택', canvas.width / 2, 48);
+
+    ctx.fillStyle = '#adb5bd';
+    ctx.font = '14px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.fillText('Goal: Clear 5 Stages + Defeat Final Boss to enter MMA! / 목표: 5단계 + 최종 보스 격파 후 MMA 진출!', canvas.width / 2, 74);
+
+    const cardW = 200;
+    const gap = 22;
+    const startX = (canvas.width - (cardW * 4 + gap * 3)) / 2;
+
+    CHARACTERS.forEach((ch, idx) => {
+        const x = startX + idx * (cardW + gap);
+        const y = 95;
+        const selected = idx === selectedCharIdx;
+
+        ctx.fillStyle = selected ? '#23263a' : '#181a27';
+        ctx.fillRect(x, y, cardW, 315);
+        ctx.strokeStyle = selected ? '#ffd166' : '#34374c';
+        ctx.lineWidth = selected ? 4 : 2;
+        ctx.strokeRect(x, y, cardW, 315);
+
+        // Mini-scène et vrai personnage dessiné dans la carte
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x + 8, y + 8, cardW - 16, 145);
+        ctx.clip();
+        ctx.fillStyle = '#131520';
+        ctx.fillRect(x + 8, y + 8, cardW - 16, 145);
+        ctx.fillStyle = '#262b3d';
+        ctx.fillRect(x + 8, y + 132, cardW - 16, 22);
+
+        const dummyFighter = {
+            data: ch,
+            x: x + cardW / 2 - 23,
+            y: y + 134,
+            width: 46,
+            height: 98,
+            facing: 1,
+            isBoss: false,
+            hitStun: 0,
+            walkCycle: 0,
+            attackType: null,
+            isGuarding: false
+        };
+        drawDetailedFighter(dummyFighter, x + cardW / 2 - 23, y + 134, 0.85, 1);
+        ctx.restore();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 16px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText(ch.name, x + cardW / 2, y + 178);
+
+        ctx.fillStyle = ch.color;
+        ctx.font = 'bold 13px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText(ch.style, x + cardW / 2, y + 202);
+
+        ctx.fillStyle = '#adb5bd';
+        ctx.font = '12px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText(`Speed: ${ch.speed} | Kick: ${ch.kickDmg}`, x + cardW / 2, y + 232);
+
+        ctx.fillStyle = '#ffd166';
+        ctx.fillText('Special / 필살기:', x + cardW / 2, y + 262);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(ch.specialName, x + cardW / 2, y + 284);
+    });
+
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 18px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.fillText('Use ◀ / ▶ to choose, Press ENTER to confirm / 방향키로 선택 후 ENTER를 누르세요', canvas.width / 2, 458);
+}
+
+function drawSelectArenaScreen() {
+    ctx.fillStyle = '#12131d';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 30px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.fillText('SELECT ARENA / 경기장 선택', canvas.width / 2, 55);
+
+    const cardW = 205;
+    const gap = 20;
+    const startX = (canvas.width - (cardW * 4 + gap * 3)) / 2;
+
+    ARENAS.forEach((ar, idx) => {
+        const x = startX + idx * (cardW + gap);
+        const y = 115;
+        const selected = idx === selectedArenaIdx;
+
+        // Aperçu miniature de la vraie arène
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, cardW, 230);
+        ctx.clip();
+
+        ctx.scale(cardW / canvas.width, 230 / canvas.height);
+        drawArenaById(ar.id);
+        ctx.restore();
+
+        ctx.strokeStyle = selected ? '#ffd166' : '#34374c';
+        ctx.lineWidth = selected ? 4 : 2;
+        ctx.strokeRect(x, y, cardW, 230);
+
+        ctx.fillStyle = selected ? '#ffd166' : '#ffffff';
+        ctx.font = 'bold 14px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText(ar.name, x + cardW / 2, y + 258);
+    });
+
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 18px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.fillText('Use ◀ / ▶ to choose, Press ENTER to Start / 방향키로 선택 후 ENTER로 시작', canvas.width / 2, 448);
+}
+
+function drawOverlayBanner(title, subtitle, sub2 = '') {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.fillRect(0, 155, canvas.width, 185);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 38px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.fillText(title, canvas.width / 2, 222);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px "Segoe UI", "Malgun Gothic", sans-serif';
+    ctx.fillText(subtitle, canvas.width / 2, 265);
+
+    if (sub2) {
+        ctx.fillStyle = '#4cc9f0';
+        ctx.font = '16px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText(sub2, canvas.width / 2, 305);
+    }
+}
+
+function loop() {
+    if (gameState === 'SELECT_CHAR') {
+        drawSelectCharacterScreen();
+        requestAnimationFrame(loop);
+        return;
+    }
+
+    if (gameState === 'SELECT_ARENA') {
+        drawSelectArenaScreen();
+        requestAnimationFrame(loop);
+        return;
+    }
+
+    if (hitStop > 0) {
+        hitStop--;
+        requestAnimationFrame(loop);
+        return;
+    }
+
+    ctx.save();
+    if (screenShake > 0) {
+        ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+        screenShake--;
+    }
+
+    drawArenaById(ARENAS[selectedArenaIdx].id);
+
+    if (gameState === 'INTRO') {
+        stateTimer--;
+        if (stateTimer <= 0) gameState = 'FIGHT';
+    } else if (gameState === 'FIGHT') {
+        timerFrames++;
+        if (timerFrames >= 60) {
+            timerFrames = 0;
+            if (roundTimer > 0) roundTimer--;
+        }
+        handleFightInputAndAI();
+        p1.update(p2);
+        p2.update(p1);
+        checkRoundOutcome();
+    } else if (gameState === 'ROUND_END') {
+        stateTimer--;
+        if (stateTimer <= 0) {
+            if (p1RoundsWon >= 2) {
+                if (currentStage > MAX_NORMAL_STAGES) {
+                    gameState = 'MMA_CHAMPION';
+                } else {
+                    gameState = 'STAGE_CLEAR';
+                }
+            } else if (p2RoundsWon >= 2) {
+                gameState = 'GAME_OVER';
+            } else {
+                roundNum++;
+                beginRound();
+            }
+        }
+    }
+
+    p1.draw();
+    p2.draw();
+
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        const proj = projectiles[i];
+        const target = proj.owner === p1 ? p2 : p1;
+        if (gameState === 'FIGHT') proj.update(target);
+        proj.draw();
+        if (!proj.active) projectiles.splice(i, 1);
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        pt.life--;
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(pt.x, pt.y, 6, 6);
+        if (pt.life <= 0) particles.splice(i, 1);
+    }
+
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const ft = floatingTexts[i];
+        ft.y -= 0.8;
+        ft.life--;
+        ctx.fillStyle = ft.color;
+        ctx.font = 'bold 15px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(ft.text, ft.x, ft.y);
+        if (ft.life <= 0) floatingTexts.splice(i, 1);
+    }
+
+    ctx.restore();
+    drawHUD();
+
+    if (gameState === 'INTRO' || gameState === 'ROUND_END') {
+        drawOverlayBanner(bannerText, bannerSub);
+    } else if (gameState === 'STAGE_CLEAR') {
+        const nextLabel = currentStage === MAX_NORMAL_STAGES
+            ? 'Next: FINAL BOSS / 다음: 최종 보스전!'
+            : `Next: Stage ${currentStage + 1} / 다음: ${currentStage + 1}단계`;
+        drawOverlayBanner(
+            `STAGE ${currentStage} CLEARED! / ${currentStage}단계 클리어!`,
+            nextLabel,
+            'Press ENTER to continue / 계속하려면 ENTER를 누르세요'
+        );
+    } else if (gameState === 'GAME_OVER') {
+        drawOverlayBanner(
+            'DEFEAT! / 패배!',
+            `Eliminated at Stage ${currentStage} / ${currentStage}단계에서 탈락`,
+            'Press ENTER or R to try again / 다시 도전하려면 ENTER 또는 R'
+        );
+    } else if (gameState === 'MMA_CHAMPION') {
+        ctx.fillStyle = 'rgba(10, 12, 20, 0.88)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffd166';
+        ctx.font = 'bold 40px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText('CONGRATULATIONS! / 축하합니다!', canvas.width / 2, 165);
+
+        ctx.fillStyle = '#06d6a0';
+        ctx.font = 'bold 30px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText('YOU ENTERED THE MMA PRO LEAGUE! / MMA 프로 리그 진출!', canvas.width / 2, 225);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '18px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText(`Champion / 챔피언: ${p1.data.name} (${p1.data.style})`, canvas.width / 2, 275);
+
+        ctx.fillStyle = '#ffd166';
+        ctx.font = '16px "Segoe UI", "Malgun Gothic", sans-serif';
+        ctx.fillText('Press ENTER or R to play again / 다시 플레이하려면 ENTER 또는 R', canvas.width / 2, 345);
+    }
+
+    requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
