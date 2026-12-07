@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Phaser Mini Mario</title>
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial, sans-serif;
+            background: #1e293b;
+            color: #f8fafc;
+            margin-top: 20px;
+        }
+        canvas {
+            border: 3px solid #334155;
+            border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+        }
+    </style>
+</head>
+
+<body>
+
+    <h1>Phaser Mini Mario</h1>
+    <p>조작: ← / → 이동, Space 점프(2단 점프), F 공격, R 다시 시작</p>
+
+    <script>
+        const config = {
+            type: Phaser.AUTO,
+            width: 700,
+            height: 400,
+            backgroundColor: "#87ceeb",
+            physics: {
+                default: "arcade",
+                arcade: {
+                    gravity: { y: 900 },
+                    debug: false
+                }
+            },
+            scene: {
+                create: create,
+                update: update
+            }
+        };
+        const game = new Phaser.Game(config);
+
+        let scene;
+        let score = 0;
+        let life = 3;
+        let gameOver = false;
+        let invulnerable = false;
+        let facingRight = true;
+        let jumpCount = 0;
+
+        const platformData = [
+            { x: 0, y: 360, width: 320, height: 40 },
+            { x: 380, y: 360, width: 320, height: 40 }, // 중간 구멍(함정)
+            { x: 130, y: 280, width: 120, height: 20 },
+            { x: 300, y: 220, width: 120, height: 20 },
+            { x: 480, y: 160, width: 130, height: 20 }
+        ];
+        let platforms;
+
+        const coinData = [
+            { x: 170, y: 245 },
+            { x: 210, y: 245 },
+            { x: 340, y: 185 },
+            { x: 380, y: 185 },
+            { x: 525, y: 125 },
+            { x: 565, y: 125 }
+        ];
+        let coins;
+
+        const goalData = { x: 650, y: 300, width: 30, height: 60 };
+        let goal;
+
+        let player;
+        let fireballs;
+
+        let cursors;
+        let spaceKey;
+        let fireKey;
+        let rKey;
+
+        let infoText;
+
+        const enemyData = [
+            { x: 180, y: 325, speed: 110, minX: 140, maxX: 310 },
+            { x: 420, y: 325, speed: 130, minX: 390, maxX: 620 },
+            { x: 310, y: 185, speed: 80, minX: 300, maxX: 420 }
+        ];
+        let enemies;
+
+        function create() {
+            scene = this;
+            score = 0;
+            life = 3;
+            gameOver = false;
+            invulnerable = false;
+            facingRight = true;
+            jumpCount = 0;
+
+            // 배경 장식 (태양 & 구름)
+            this.add.circle(620, 65, 30, 0xfde047);
+            this.add.ellipse(150, 70, 90, 35, 0xffffff, 0.85);
+            this.add.ellipse(420, 90, 110, 40, 0xffffff, 0.85);
+
+            // 1. 플랫폼 생성
+            platforms = this.physics.add.staticGroup();
+
+            for (let p of platformData) {
+                const rect = this.add.rectangle(p.x, p.y, p.width, p.height, 0xa0522d).setOrigin(0, 0);
+                platforms.add(rect);
+
+                // 위쪽 잔디 테두리
+                this.add.rectangle(p.x, p.y, p.width, 6, 0x22c55e).setOrigin(0, 0);
+
+                // 아래에서 위로 점프 통과 가능
+                rect.body.checkCollision.down = false;
+                rect.body.checkCollision.left = false;
+                rect.body.checkCollision.right = false;
+            }
+
+            // 2. 코인 생성
+            coins = this.physics.add.staticGroup();
+            for (let c of coinData) {
+                coins.add(this.add.circle(c.x, c.y, 9, 0xffd700));
+            }
+
+            // 3. 골 지점 생성
+            goal = this.add.rectangle(goalData.x, goalData.y, goalData.width, goalData.height, 0x15803d).setOrigin(0, 0);
+            this.add.rectangle(goalData.x + 5, goalData.y + 8, 20, 16, 0xffffff).setOrigin(0, 0);
+            this.physics.add.existing(goal, true);
+
+            // 4. 플레이어 텍스처 생성 (오른쪽을 바라보는 형태)
+            const g = this.add.graphics();
+            g.fillStyle(0xef4444); // 모자/상의
+            g.fillRect(0, 0, 35, 45);
+            g.fillStyle(0x2563eb); // 멜빵바지
+            g.fillRect(0, 22, 35, 23);
+            g.fillStyle(0xffffff); // 눈 (오른쪽 치우침)
+            g.fillRect(14, 8, 6, 6);
+            g.fillRect(25, 8, 6, 6);
+            g.fillStyle(0x000000); // 눈동자
+            g.fillRect(17, 10, 3, 3);
+            g.fillRect(28, 10, 3, 3);
+            g.generateTexture("player", 35, 45);
+            g.destroy();
+
+            // 5. 플레이어 물리 설정
+            player = this.physics.add.sprite(50, 300, "player").setOrigin(0, 0);
+            player.setCollideWorldBounds(true);
+            this.physics.world.setBoundsCollision(true, true, true, false);
+            this.physics.add.collider(player, platforms);
+
+            // 6. 공격 불꽃 텍스처 및 그룹 생성
+            const fb = this.add.graphics();
+            fb.fillStyle(0xf97316);
+            fb.fillCircle(8, 8, 8);
+            fb.fillStyle(0xfef08a);
+            fb.fillCircle(8, 8, 4);
+            fb.generateTexture("fireball", 16, 16);
+            fb.destroy();
+
+            fireballs = this.physics.add.group({
+                allowGravity: false
+            });
+
+            // 7. 키보드 입력 설정
+            cursors = this.input.keyboard.createCursorKeys();
+            spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+            fireKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
+            rKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R);
+
+            // 8. 적 텍스처 및 그룹 생성
+            const e = this.add.graphics();
+            e.fillStyle(0x7e22ce);
+            e.fillRect(0, 0, 35, 30);
+            e.fillStyle(0xffffff);
+            e.fillRect(7, 8, 6, 6);
+            e.fillRect(22, 8, 6, 6);
+            e.generateTexture("enemy", 35, 30);
+            e.destroy();
+
+            enemies = this.physics.add.group();
+            for (let d of enemyData) {
+                const enemy = enemies.create(d.x, d.y, "enemy").setOrigin(0, 0);
+                enemy.setData("minX", d.minX);
+                enemy.setData("maxX", d.maxX);
+                enemy.setData("speed", d.speed);
+                enemy.setCollideWorldBounds(true);
+                enemy.setVelocityX(d.speed);
+            }
+            this.physics.add.collider(enemies, platforms);
+
+            // 9. 화면 상단 HUD
+            infoText = this.add.text(12, 12, "", {
+                fontSize: "20px",
+                fontStyle: "bold",
+                color: "#0f172a"
+            }).setDepth(10);
+            updateInfo();
+
+            // 10. 오버랩 / 충돌 이벤트
+            this.physics.add.overlap(player, coins, collectCoin);
+            this.physics.add.overlap(player, goal, clearGame);
+            this.physics.add.overlap(player, enemies, hitEnemy);
+            this.physics.add.overlap(fireballs, enemies, hitEnemyWithFireball);
+        }
+
+        function update() {
+            if (Phaser.Input.Keyboard.JustDown(rKey)) {
+                this.scene.restart();
+                return;
+            }
+
+            if (gameOver) return;
+
+            // 바닥에 닿으면 점프 횟수 초기화
+            if (player.body.onFloor()) {
+                jumpCount = 0;
+            }
+
+            // 좌우 이동 및 방향 전환
+            if (cursors.left.isDown) {
+                player.setVelocityX(-280);
+                facingRight = false;
+                player.setFlipX(true);
+            } else if (cursors.right.isDown) {
+                player.setVelocityX(280);
+                facingRight = true;
+                player.setFlipX(false);
+            } else {
+                player.setVelocityX(0);
+            }
+
+            // 점프 (최대 2단 점프)
+            if (Phaser.Input.Keyboard.JustDown(spaceKey) && jumpCount < 2) {
+                player.setVelocityY(-450);
+                jumpCount++;
+            }
+
+            // F 키로 공격 불꽃 발사
+            if (Phaser.Input.Keyboard.JustDown(fireKey)) {
+                shootFireball();
+            }
+
+            // 화면 밖으로 나간 불꽃 제거
+            fireballs.getChildren().forEach(function (fb) {
+                if (fb.x < -20 || fb.x > 720) {
+                    fb.destroy();
+                }
+            });
+
+            // 적 왕복 이동
+            enemies.getChildren().forEach(function (enemy) {
+                if (enemy.x <= enemy.getData("minX")) {
+                    enemy.setVelocityX(Math.abs(enemy.body.velocity.x));
+                } else if (enemy.x + enemy.width >= enemy.getData("maxX")) {
+                    enemy.setVelocityX(-Math.abs(enemy.body.velocity.x));
+                }
+            });
+
+            // 화면 아래 낙사 체크
+            if (player.y > 400) {
+                life--;
+                updateInfo();
+                if (life <= 0) {
+                    endGame();
+                } else {
+                    resetPlayer();
+                }
+            }
+        }
+
+        function shootFireball() {
+            const startX = facingRight ? player.x + 35 : player.x - 10;
+            const startY = player.y + 20;
+            const fb = fireballs.create(startX, startY, "fireball");
+            fb.setVelocityX(facingRight ? 500 : -500);
+        }
+
+        function hitEnemyWithFireball(fb, enemy) {
+            fb.destroy();
+            enemy.destroy();
+            score += 3;
+            updateInfo();
+        }
+
+        function updateInfo() {
+            infoText.setText("점수: " + score + "   생명: " + "❤️".repeat(Math.max(0, life)));
+        }
+
+        function collectCoin(player, coin) {
+            coin.destroy();
+            score++;
+            updateInfo();
+        }
+
+        function hitEnemy(player, enemy) {
+            if (gameOver) return;
+
+            const falling = player.body.velocity.y > 0;
+            const onHead = player.body.bottom <= enemy.body.top + 15;
+
+            if (falling && onHead) {
+                enemy.destroy();
+                player.setVelocityY(-300);
+                score += 2;
+            } else {
+                if (invulnerable) return;
+
+                life--;
+                resetPlayer();
+
+                if (life <= 0) {
+                    endGame();
+                }
+            }
+            updateInfo();
+        }
+
+        function resetPlayer() {
+            player.body.reset(50, 300);
+            jumpCount = 0;
+            invulnerable = true;
+            player.setTint(0xff8888);
+
+            scene.time.delayedCall(1000, () => {
+                invulnerable = false;
+                player.clearTint();
+            });
+        }
+
+        function clearGame() {
+            if (gameOver) return;
+
+            gameOver = true;
+            scene.physics.pause();
+            showMessage("게임 클리어!");
+        }
+
+        function showMessage(message) {
+            scene.add.rectangle(0, 0, 700, 400, 0x000000, 0.7).setOrigin(0, 0).setDepth(20);
+            scene.add.text(350, 165, message, { fontSize: "36px", color: "#ffffff", padding: { top: 10 } }).setOrigin(0.5).setDepth(21);
+            scene.add.text(350, 220, "최종 점수: " + score, { fontSize: "26px", color: "#fde047" }).setOrigin(0.5).setDepth(21);
+            scene.add.text(350, 270, "R키를 눌러 다시 시작", { fontSize: "18px", color: "#cbd5e1" }).setOrigin(0.5).setDepth(21);
+        }
+
+        function endGame() {
+            if (gameOver) return;
+            gameOver = true;
+            scene.physics.pause();
+            showMessage("게임 오버!");
+        }
+    </script>
+
+</body>
+
+</html>
